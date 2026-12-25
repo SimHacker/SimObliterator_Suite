@@ -1,0 +1,87 @@
+# VitaMooSpace from MicropolisCore → GitHub Pages (vitamoo.space).
+#
+# VitaMoo now lives in the MicropolisCore monorepo (packages/vitamoo, packages/mooshow,
+# apps/vitamoospace) beside the shared pie menus, renderer and UI packages it uses. This builds
+# the app from there, at the commit asked for (main by default), and publishes it on this
+# repository's Pages site, at the address in VITAMOOSPACE_PAGES_URL.
+#
+# Run: Actions → "Deploy VitaMooSpace from MicropolisCore" → Run workflow, or
+#   gh workflow run pages-from-micropoliscore.yml --repo SimHacker/SimObliterator_Suite
+
+name: Deploy VitaMooSpace from MicropolisCore
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'MicropolisCore branch, tag or commit to build'
+        default: 'main'
+        required: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out this repository (for the site URL script)
+        uses: actions/checkout@v4
+
+      - name: Check out MicropolisCore
+        uses: actions/checkout@v4
+        with:
+          repository: SimHacker/MicropolisCore
+          ref: ${{ inputs.ref || 'main' }}
+          path: mc
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: mc/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: mc/pnpm-lock.yaml
+
+      - name: Resolve public site URL
+        id: site
+        env:
+          PAGES_SITE_URL: ${{ vars.VITAMOOSPACE_PAGES_URL || secrets.VITAMOOSPACE_PAGES_URL }}
+        run: node vitamoo/scripts/resolve-public-site-url.mjs
+
+      - name: Install MicropolisCore dependencies
+        working-directory: mc
+        run: pnpm install --frozen-lockfile
+
+      - name: Build VitaMooSpace and the packages it uses
+        working-directory: mc
+        env:
+          BASE_PATH: ${{ steps.site.outputs.base_path }}
+        run: pnpm --filter "vitamoospace..." run build
+
+      - name: Write CNAME for the custom domain
+        if: steps.site.outputs.cname_host != ''
+        env:
+          CNAME_HOST: ${{ steps.site.outputs.cname_host }}
+        run: printf '%s\n' "$CNAME_HOST" > mc/apps/vitamoospace/build/CNAME
+
+      - uses: actions/configure-pages@v4
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: mc/apps/vitamoospace/build
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
